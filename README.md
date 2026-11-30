@@ -96,59 +96,27 @@ oraz porównanie obu metod pod kątem czasu reakcji i liczby fałszywych alarmó
 
 ## 4. Topologia
 
-### Obecna Topologia
-
 ```mermaid
 flowchart TB
     subgraph NET["Mininet"]
-        H1["H1 — Attacker<br/>10.0.0.1/24"]
-        H2["H2 — Victim<br/>10.0.0.2/24"]
-        H3["H3 — Legal Client<br/>10.0.0.3/24"]
+        H1["h1 - atakujący<br/>10.0.0.1/24"]
+        H2["h2 - ofiara<br/>10.0.0.2/24"]
+        H3["h3 - klient<br/>10.0.0.3/24"]
+        IDS["ids - Snort<br/>10.0.0.4/24"]
 
-        S1["S1 — Open vSwitch<br/>OpenFlow 1.3"]
+        S1["s1 - Open vSwitch<br/>OpenFlow 1.3<br/>failMode=secure"]
 
-        H1 --- S1
-        H2 --- S1
-        H3 --- S1
+        H1 ---|"port 1"| S1
+        H2 ---|"port 2"| S1
+        H3 ---|"port 3"| S1
+        S1 -.->|"port 4<br/>kopia ruchu"| IDS
     end
 
     RYU["Ryu Controller<br/>127.0.0.1:6653"]
 
-    S1 <-->|"OpenFlow 1.3<br/>Flow Rules"| RYU
-
-    classDef host fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-    classDef switch fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef controller fill:#fef3c7,stroke:#d97706,color:#78350f
-
-    class H1,H2,H3 host
-    class S1 switch
-    class RYU controller
-```
-
-### Schemat docelowej topologii
-
-```mermaid
-flowchart TB
-    subgraph NET["Mininet"]
-        H1["H1 — Attacker<br/>10.0.0.1/24"]
-        H2["H2 — Victim<br/>10.0.0.2/24"]
-        H3["H3 — Legal Client<br/>10.0.0.3/24"]
-
-        S1["S1 — Open vSwitch<br/>OpenFlow 1.3"]
-
-        H1 --- S1
-        H2 --- S1
-        H3 --- S1
-    end
-
-    RYU["Ryu Controller<br/>Python"]
-    SNORT["Snort IDS<br/>Detection Engine"]
-
-    S1 <-->|"OpenFlow 1.3<br/>Flow Rules"| RYU
-    S1 -.->|"Mirrored Traffic"| SNORT
-    SNORT -.->|"Detection Alert<br/>Unix Domain Socket"| RYU
-
-    RYU -->|"Install / Remove<br/>Blocking Rules"| S1
+    S1 <-->|"OpenFlow 1.3"| RYU
+    IDS -.->|"alert<br/>Unix Domain Socket"| RYU
+    RYU -->|"instalacja i usuwanie<br/>reguł blokujących"| S1
 
     classDef host fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
     classDef switch fill:#dcfce7,stroke:#16a34a,color:#14532d
@@ -158,18 +126,25 @@ flowchart TB
     class H1,H2,H3 host
     class S1 switch
     class RYU controller
-    class SNORT ids
+    class IDS ids
 ```
-
 
 ### Elementy topologii
 
-- **H1 – Attacker:** host generujący ruch atakujący.
-- **H2 – Victim:** serwer będący celem ataku.
-- **H3 – Client:** host generujący legalny ruch.
-- **S1 – Open vSwitch:** przełącznik obsługujący protokół OpenFlow.
-- **Ryu Controller:** centralny kontroler zarządzający przełącznikiem.
-- **Snort IDS:** system analizujący kopiowany ruch sieciowy.
+- **h1 - atakujący:** generuje ruch atakujący (hping3, nmap).
+- **h2 - ofiara:** serwer będący celem ataku, wystawia HTTP, iperf3 i odbiornik UDP.
+- **h3 - klient:** generuje ruch legalny, służy do pomiaru wpływu ataku na QoS.
+- **ids - Snort:** host analizujący kopię ruchu z portu lustrzanego.
+- **s1 - Open vSwitch:** przełącznik OpenFlow 1.3 z portem lustrzanym na porcie 4.
+- **Ryu Controller:** kontroler instalujący reguły blokujące.
+
+Przełącznik pracuje w trybie `failMode=secure`, więc bez działającego kontrolera
+nie przepuszcza żadnego ruchu. Dla firewalla to jedyne poprawne ustawienie -
+awaria kontrolera nie może otwierać sieci.
+
+Cały ruch przechodzący przez `s1` jest kopiowany na port 4, gdzie podpięty jest
+host `ids`. Snort analizuje kopię i pozostaje poza ścieżką pakietów
+produkcyjnych, zgodnie z rozwiązaniem z pracy Manso i in.
 
 ## 5. Uruchomienie
 
@@ -210,4 +185,90 @@ Przykładowy atak:
 ```bash
 mininet> h1 hping3 --flood --icmp 10.0.0.2
 mininet> h1 nmap -sS 10.0.0.2
+```
+
+## 6. Generowanie ruchu
+
+Skrypty w katalogu `traffic/` generują ruch tła i ruch złośliwy. Mininet
+współdzieli system plików z maszyną gospodarza, więc po wejściu w xterm
+dowolnego hosta katalog repozytorium jest od razu dostępny.
+
+Zależności instalujemy raz, poza xtermem:
+
+```bash
+sudo bash traffic/install-deps.sh
+```
+
+### Skrypty
+
+| Plik | Host | Rola |
+|---|---|---|
+| `traffic/victim.sh` | h2 | Serwer HTTP, trzy instancje iperf3, odbiornik UDP |
+| `traffic/background.sh` | h3 | Ruch tła: HTTP, TCP, UDP, ICMP |
+| `traffic/attack.sh` | h1 | Ruch złośliwy, tryb wybierany argumentem |
+| `traffic/udp_sink.py` | h2 | Odbiornik UDP, wywoływany przez `victim.sh` |
+
+### Przebieg demonstracji
+
+W konsoli Mininetu otwieramy trzy xtermy:
+
+```bash
+mininet> xterm h2 h3 h1
+```
+
+W xtermie **h2** wystawiamy usługi:
+
+```bash
+bash traffic/victim.sh
+```
+
+W xtermie **h3** uruchamiamy ruch tła:
+
+```bash
+bash traffic/background.sh 10.0.0.2
+```
+
+Generator startuje zadania w tle w losowych odstępach, więc w danej chwili
+w sieci jest do sześciu równoległych przepływów o różnym czasie życia. Dzięki
+temu tablica przepływów przełącznika cały czas się zmienia, a nowe wpisy
+pojawiają się zanim stare wygasną.
+
+W xtermie **h1** odpalamy atak:
+
+```bash
+bash traffic/attack.sh demo              # pełna sekwencja
+bash traffic/attack.sh icmp-flood        # pojedynczy atak
+bash traffic/attack.sh --help            # lista trybów
+```
+
+Dostępne tryby ataku:
+
+| Tryb | Opis |
+|---|---|
+| `icmp-flood` | Zalew ICMP. Scenariusz I z pracy Manso i in. |
+| `spoof` | Zalew ze stałym sfałszowanym adresem źródłowym. Scenariusz II. |
+| `big-packet` | Zalew powiększonymi pakietami. Scenariusz III. |
+| `rand-spoof` | Zalew SYN z losowym adresem źródłowym przy każdym pakiecie. |
+| `syn-flood` | Zalew TCP SYN na port 80. |
+| `portscan` | Skanowanie SYN portów. Materiał dla algorytmu Port Bingo. |
+| `portscan-20` | Skan ograniczony do 20 najpopularniejszych portów. |
+| `demo` | Wszystkie powyższe po kolei, z przerwami. |
+
+Tryb `rand-spoof` jest istotny dla sekcji „Zakres własny": pokazuje granicę
+reguły blokującej dopasowującej ruch po adresie IP, bo każdy pakiet ma inny
+adres źródłowy.
+
+### Podgląd efektu
+
+W konsoli Mininetu, w trakcie generowania ruchu:
+
+```bash
+mininet> sh ovs-ofctl -O OpenFlow13 dump-flows s1
+mininet> sh watch -n1 'ovs-ofctl -O OpenFlow13 dump-flows s1 | wc -l'
+```
+
+Sprawdzenie, czy port lustrzany faktycznie dostaje kopię ruchu:
+
+```bash
+mininet> ids tcpdump -i ids-eth0 -c 20
 ```
