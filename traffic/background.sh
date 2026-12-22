@@ -98,12 +98,13 @@ FLOWS=(flow_http flow_http flow_http flow_tcp flow_udp_iperf flow_udp_raw flow_p
 
 started=0
 cleanup() {
-    # Zdjęcie pułapki przed zabiciem grupy procesów, inaczej `kill 0`
-    # trafiłby też w ten skrypt i wywołał cleanup po raz drugi.
     trap - INT TERM
     echo
     log "Zatrzymuję generator (uruchomionych przepływów: $started)"
-    kill 0 2>/dev/null
+    # Zatrzymujemy tylko zadania tego skryptu, a nie cala grupe procesow xterm.
+    for pid in $(jobs -rp); do kill "$pid" 2>/dev/null || true; done
+    wait 2>/dev/null || true
+    exit 0
 }
 trap cleanup INT TERM
 

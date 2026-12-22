@@ -40,6 +40,17 @@ Użycie:
 TXT
 }
 
+# Testy tylko wewnatrz dedykowanej topologii Mininet.
+case "$MODE" in help|--help|-h) usage; exit 0 ;; esac
+if [ "$TARGET" != "10.0.0.2" ] || ! ip -4 addr show dev h1-eth0 2>/dev/null | grep -q 'inet 10.0.0.1/24'; then
+    echo "Uruchom w xterm hosta h1 i wskaz wylacznie 10.0.0.2."
+    exit 2
+fi
+if ! [[ "$SECONDS_LIMIT" =~ ^[0-9]+$ ]] || [ "$SECONDS_LIMIT" -lt 1 ] || [ "$SECONDS_LIMIT" -gt 30 ]; then
+    echo "Dozwolony czas pojedynczego testu: 1-30 sekund."
+    exit 2
+fi
+
 missing=0
 for tool in hping3 nmap timeout; do
     command -v "$tool" >/dev/null 2>&1 || { echo "BRAK: $tool"; missing=1; }

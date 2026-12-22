@@ -3,7 +3,7 @@
 
 Najpierw kontroler, potem topologia:
 
-    ryu-manager ryu.app.simple_switch_13
+    FW_MODE=rate ryu-manager --ofp-tcp-listen-port 6653 reactive_firewall.py
     sudo python3 topology.py
 
 albo przez Mininet CLI:
@@ -27,14 +27,14 @@ IDS_SWITCH_PORT = 4
 
 class SDNTopo(Topo):
     def build(self):
-        h1 = self.addHost("h1", ip="10.0.0.1/24")
-        h2 = self.addHost("h2", ip="10.0.0.2/24")
-        h3 = self.addHost("h3", ip="10.0.0.3/24")
-        ids = self.addHost("ids", ip="10.0.0.4/24")
+        h1 = self.addHost("h1", ip="10.0.0.1/24", mac="00:00:00:00:00:01")
+        h2 = self.addHost("h2", ip="10.0.0.2/24", mac="00:00:00:00:00:02")
+        h3 = self.addHost("h3", ip="10.0.0.3/24", mac="00:00:00:00:00:03")
+        ids = self.addHost("ids", ip="10.0.0.4/24", mac="00:00:00:00:00:04")
 
-        # secure: bez kontrolera przełącznik nic nie przepuszcza,
-        # więc o całym ruchu decyduje Ryu.
-        s1 = self.addSwitch("s1", protocols="OpenFlow13", failMode="secure")
+        # secure: bez kontrolera nie przechodzi w autonomiczny learning switch;
+        # juz zainstalowane reguly moga pozostac do ich wygasniecia.
+        s1 = self.addSwitch("s1", protocols="OpenFlow13", failMode="secure", dpid="0000000000000001")
 
         self.addLink(h1, s1, port2=1)
         self.addLink(h2, s1, port2=2)
@@ -73,13 +73,15 @@ if __name__ == "__main__":
         topo=SDNTopo(),
         switch=OVSSwitch,
         controller=RemoteController("c0", ip="127.0.0.1", port=6653),
-        autoSetMacs=True,
+        autoSetMacs=False,
     )
-    net.start()
-    setup_mirror(net)
-    info(
-        "\n*** h1 atakujacy, h2 ofiara, h3 klient, ids Snort\n"
-        "*** Reguly:  sh ovs-ofctl -O OpenFlow13 dump-flows s1\n\n"
-    )
-    CLI(net)
-    net.stop()
+    try:
+        net.start()
+        setup_mirror(net)
+        info(
+            "\n*** h1 atakujacy, h2 ofiara, h3 klient, ids Snort\n"
+            "*** Reguly:  sh ovs-ofctl -O OpenFlow13 dump-flows s1\n\n"
+        )
+        CLI(net)
+    finally:
+        net.stop()

@@ -1,262 +1,66 @@
-# sdn-reactive-firewall
-
-Reaktywny firewall dla sieci SDN - wykrywanie ataków przy pomocy Snort IDS oraz
-własnych algorytmów behawioralnych, a następnie automatyczne instalowanie reguł
-blokujących w przełączniku OpenFlow przez kontroler Ryu.
-
-Projekt realizowany w ramach przedmiotu SSP.
-
-## 1. Literatura
-
-### Artykuł 1
-
-**SDN-Based Intrusion Detection System for Early Detection and Mitigation of DDoS Attacks**
-
-Manso P., Moura J., Serrão C., *Information*, 2019, 10(3), 106.
-DOI: [10.3390/info10030106](https://doi.org/10.3390/info10030106) ·
-[pełny tekst](https://www.mdpi.com/2078-2489/10/3/106)
-
-Autorzy zbudowali system wykrywania i mitygacji ataków DDoS działający u źródła
-ataku, a nie po stronie ofiary. Open vSwitch kopiuje cały ruch na port lustrzany,
-na którym nasłuchuje Snort IDS. Po wykryciu anomalii Snort przesyła alert do
-kontrolera Ryu przez gniazdo domenowe Uniksa, a kontroler instaluje w przełączniku
-regułę odrzucającą ruch atakującego. Skuteczność zweryfikowano w trzech
-scenariuszach generowanych narzędziem hping3: zwykłym zalewie pakietami, ataku ze
-sfałszowanym adresem źródłowym oraz ataku z manipulacją rozmiarem pakietu.
-Mierzono czas mitygacji, średni czas RTT oraz straty pakietów.
-
-Istotny szczegół: w scenariuszu ze sfałszowanym adresem IP reguła blokująca
-dopasowuje ruch po **adresie MAC** źródła (`dl_src`), ponieważ `hping3 -a`
-podmienia wyłącznie nagłówek warstwy 3. Działa to tylko dlatego, że przełącznik
-jest przełącznikiem brzegowym samego atakującego.
-
-**Co z tego bierzemy:** architekturę z portem lustrzanym (Port Mirroring), sposób przekazywania alertów ze Snorta do kontrolera Ryu przez gniazdo uniksowe oraz logikę instalowania reguł blokujących. Z metodyki testowej wybieramy jeden scenariusz - podstawowy atak zalewowy generowany narzędziem `hping3 --flood` - oraz pomiar czasu mitygacji, RTT i strat pakietów.
-
-### Artykuł 2
-
-**Implementing an intrusion detection and prevention system using software-defined networking: Defending against port-scanning and denial-of-service attacks**
-
-Birkinshaw C., Rouka E., Vassilakis V. G., *Journal of Network and Computer
-Applications*, 2019, 136, s. 71–85.
-DOI: [10.1016/j.jnca.2019.03.005](https://doi.org/10.1016/j.jnca.2019.03.005) ·
-[pełny tekst](https://eprints.whiterose.ac.uk/id/eprint/144195/1/SDN_IDPS_Birkinshaw_et_al.pdf)
-
-Autorzy zaproponowali system IDPS zrealizowany jako moduł kontrolera POX. W
-odróżnieniu od artykułu 1 nie korzystają z zewnętrznego IDS-a - detekcja odbywa
-się na podstawie przechwytywanych zdarzeń PacketIn, a ten sam moduł od razu
-instaluje regułę blokującą. Opisano trzy algorytmy progowe:
-
-- **Port Bingo** - wykrywanie skanowania portów. Dla każdej pary hostów system
-  prowadzi zbiór odwiedzonych portów docelowych należących do listy około
-  dwudziestu portów TCP najczęściej odpytywanych przez skanery. Przekroczenie
-  progu liczby *różnych* portów w zadanym oknie czasowym klasyfikuje hosta jako
-  skaner. Algorytm mierzy szerokość skanu, a nie wolumen ruchu.
-- **Credit-Based Threshold Random Walk** - zliczanie nieodwzajemnionych prób
-  połączenia. Każdy pakiet TCP SYN zwiększa licznik hosta, każdy SYN/ACK od
-  serwera go zmniejsza. Host trafiający w zamknięte porty narasta licznik aż do
-  progu i zostaje zablokowany.
-- **Rate Limiting** - ograniczanie liczby nowych połączeń w jednostce czasu,
-  rozszerzone przez autorów na ruch TCP, UDP oraz ICMP.
-
-Ograniczenie wynikające z architektury: detekcja oparta na PacketIn widzi wyłącznie
-pakiety, które chybiły tablicę przepływów. Dla skanowania portów to wystarcza, bo
-skan generuje lawinę nowych przepływów. Do wykrywania ataków zalewowych autorzy
-dołożyli osobną ścieżkę opartą na cyklicznym odpytywaniu statystyk przepływów.
-
-**Co z tego bierzemy:** reimplementację jednego wybranego mechanizmu - algorytmu Rate Limiting - jako własnego modułu w kontrolerze Ryu do wykrywania ataków zalewowych DoS, oraz sposób oceny czułości algorytmu poprzez pomiar liczby fałszywych alarmów (false positives) przy różnym natężeniu ruchu.
-
-## 2. Zakres własny
-
-Obie publikacje instalują reguły blokujące na stałe - zablokowany host nie odzyskuje łączności bez interwencji administratora. W naszym rozwiązaniu reguły wygasają automatycznie dzięki polom `idle_timeout` i `hard_timeout` protokołu OpenFlow, co pozwala zbadać zależność między czasem utrzymywania blokady a odzyskiwaniem łączności przez niesłusznie zablokowane hosty.
-
-Drugim elementem własnym jest bezpośrednie porównanie na wspólnym stanowisku dwóch podejść do zwalczania ataków zalewowych (DoS): detekcji sygnaturowej (zewnętrzny Snort IDS z artykułu 1) oraz detekcji progowej (własny moduł Rate Limiting w kontrolerze Ryu z artykułu 2) pod kątem czasu reakcji (mitygacji) oraz podatności na fałszywe alarmy.
-
-## 3. Wykorzystywane technologie
-
-| Technologia | Zastosowanie |
-|---|---|
-| Mininet | Emulacja środowiska sieciowego |
-| Open vSwitch | Przełączanie ruchu i obsługa OpenFlow |
-| Ryu Controller | Zarządzanie siecią SDN i instalowanie reguł przepływu |
-| Snort IDS | Sygnaturowa detekcja złośliwego ruchu |
-| Python | Implementacja topologii i logiki detekcji (Rate Limiting) |
-| hping3 | Generowanie ruchu atakującego typu flood (DoS) |
-| Wireshark | Analiza i monitorowanie ruchu sieciowego |
-
-## 4. Topologia
-
-```mermaid
-flowchart TB
-    subgraph NET["Mininet"]
-        H1["h1 - atakujący<br/>10.0.0.1/24"]
-        H2["h2 - ofiara<br/>10.0.0.2/24"]
-        H3["h3 - klient<br/>10.0.0.3/24"]
-        IDS["ids - Snort<br/>10.0.0.4/24"]
-
-        S1["s1 - Open vSwitch<br/>OpenFlow 1.3<br/>failMode=secure"]
-
-        H1 ---|"port 1"| S1
-        H2 ---|"port 2"| S1
-        H3 ---|"port 3"| S1
-        S1 -.->|"port 4<br/>kopia ruchu"| IDS
-    end
-
-    RYU["Ryu Controller<br/>127.0.0.1:6653"]
-
-    S1 <-->|"OpenFlow 1.3"| RYU
-    IDS -.->|"alert<br/>Unix Domain Socket"| RYU
-    RYU -->|"instalacja i usuwanie<br/>reguł blokujących"| S1
-
-    classDef host fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-    classDef switch fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef controller fill:#fef3c7,stroke:#d97706,color:#78350f
-    classDef ids fill:#fce7f3,stroke:#db2777,color:#831843
-
-    class H1,H2,H3 host
-    class S1 switch
-    class RYU controller
-    class IDS ids
-```
-
-### Elementy topologii
-
-- **h1 - atakujący:** generuje ruch atakujący (hping3, nmap).
-- **h2 - ofiara:** serwer będący celem ataku, wystawia HTTP, iperf3 i odbiornik UDP.
-- **h3 - klient:** generuje ruch legalny, służy do pomiaru wpływu ataku na QoS.
-- **ids - Snort:** host analizujący kopię ruchu z portu lustrzanego.
-- **s1 - Open vSwitch:** przełącznik OpenFlow 1.3 z portem lustrzanym na porcie 4.
-- **Ryu Controller:** kontroler instalujący reguły blokujące.
-
-Przełącznik pracuje w trybie `failMode=secure`, więc bez działającego kontrolera
-nie przepuszcza żadnego ruchu. Dla firewalla to jedyne poprawne ustawienie -
-awaria kontrolera nie może otwierać sieci.
-
-Cały ruch przechodzący przez `s1` jest kopiowany na port 4, gdzie podpięty jest
-host `ids`. Snort analizuje kopię i pozostaje poza ścieżką pakietów
-produkcyjnych, zgodnie z rozwiązaniem z pracy Manso i in.
-
-## 5. Uruchomienie
-
-Wymagania: Mininet, Open vSwitch, Ryu.
-
-Ryu nie jest już rozwijany i nie działa na nowych wersjach Pythona, dlatego
-instalujemy go w osobnym środowisku z Pythonem 3.9 (sprawdzone na Ubuntu 24.04
-w WSL):
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-~/.local/bin/uv venv ~/ryu-venv --python 3.9
-~/.local/bin/uv pip install --python ~/ryu-venv/bin/python "setuptools==67.6.1" wheel pbr
-~/.local/bin/uv pip install --python ~/ryu-venv/bin/python --no-build-isolation ryu eventlet==0.30.2
-```
-
-Kolejność uruchamiania ma znaczenie - przy `failMode=secure` sieć bez kontrolera
-nie przepuszcza ruchu.
-
-```bash
-# 1. kontroler
-~/ryu-venv/bin/ryu-manager ryu.app.simple_switch_13
-
-# 2. topologia (w drugim terminalu)
-sudo service openvswitch-switch start
-sudo python3 topology.py
-```
-
-Weryfikacja w konsoli Mininetu:
-
-```bash
-mininet> pingall
-mininet> sh ovs-ofctl -O OpenFlow13 dump-flows s1
-```
-
-Przykładowy atak:
-
-```bash
-mininet> h1 hping3 --flood --icmp 10.0.0.2
-```
-
-## 6. Generowanie ruchu
-
-Skrypty w katalogu `traffic/` generują ruch tła i ruch złośliwy. Mininet
-współdzieli system plików z maszyną gospodarza, więc po wejściu w xterm
-dowolnego hosta katalog repozytorium jest od razu dostępny.
-
-Zależności instalujemy raz, poza xtermem:
-
-```bash
-sudo bash traffic/install-deps.sh
-```
-
-### Skrypty
-
-| Plik | Host | Rola |
-|---|---|---|
-| `traffic/victim.sh` | h2 | Serwer HTTP, trzy instancje iperf3, odbiornik UDP |
-| `traffic/background.sh` | h3 | Ruch tła: HTTP, TCP, UDP, ICMP |
-| `traffic/attack.sh` | h1 | Ruch złośliwy, tryb wybierany argumentem |
-| `traffic/udp_sink.py` | h2 | Odbiornik UDP, wywoływany przez `victim.sh` |
-
-### Przebieg demonstracji
-
-W konsoli Mininetu otwieramy trzy xtermy:
-
-```bash
-mininet> xterm h2 h3 h1
-```
-
-W xtermie **h2** wystawiamy usługi:
-
-```bash
-bash traffic/victim.sh
-```
-
-W xtermie **h3** uruchamiamy ruch tła:
-
-```bash
-bash traffic/background.sh 10.0.0.2
-```
-
-Generator startuje zadania w tle w losowych odstępach, więc w danej chwili
-w sieci jest do sześciu równoległych przepływów o różnym czasie życia. Dzięki
-temu tablica przepływów przełącznika cały czas się zmienia, a nowe wpisy
-pojawiają się zanim stare wygasną.
-
-W xtermie **h1** odpalamy atak:
-
-```bash
-bash traffic/attack.sh demo              # pełna sekwencja
-bash traffic/attack.sh icmp-flood        # pojedynczy atak
-bash traffic/attack.sh --help            # lista trybów
-```
-
-Dostępne tryby ataku:
-
-| Tryb | Opis |
-|---|---|
-| `icmp-flood` | Zalew ICMP. Scenariusz I z pracy Manso i in. |
-| `spoof` | Zalew ze stałym sfałszowanym adresem źródłowym. Scenariusz II. |
-| `big-packet` | Zalew powiększonymi pakietami. Scenariusz III. |
-| `rand-spoof` | Zalew SYN z losowym adresem źródłowym przy każdym pakiecie. |
-| `syn-flood` | Zalew TCP SYN na port 80. |
-| `portscan` | Skanowanie SYN portów. Materiał dla algorytmu Port Bingo. |
-| `portscan-20` | Skan ograniczony do 20 najpopularniejszych portów. |
-| `demo` | Wszystkie powyższe po kolei, z przerwami. |
-
-Tryb `rand-spoof` jest istotny dla sekcji „Zakres własny": pokazuje granicę
-reguły blokującej dopasowującej ruch po adresie IP, bo każdy pakiet ma inny
-adres źródłowy.
-
-### Podgląd efektu
-
-W konsoli Mininetu, w trakcie generowania ruchu:
-
-```bash
-mininet> sh ovs-ofctl -O OpenFlow13 dump-flows s1
-mininet> sh watch -n1 'ovs-ofctl -O OpenFlow13 dump-flows s1 | wc -l'
-```
-
-Sprawdzenie, czy port lustrzany faktycznie dostaje kopię ruchu:
-
-```bash
-mininet> ids tcpdump -i ids-eth0 -c 20
-```
+# SDN Reactive Firewall — projekt SSP
+
+Celem jest porównanie dwóch mechanizmów detekcji ruchu zalewowego: sygnatur IDS (Snort 2.9) i progowej detekcji na podstawie statystyk OpenFlow (Ryu). Oba korzystają z identycznego modułu mitygacji. Reguła DROP wygasa automatycznie i nie musi blokować całej komunikacji hosta.
+
+## Gdzie zacząć
+
+1. **START.md** — przygotowanie VM, uruchomienie i demonstracja.
+2. **docs/ALGORYTM.md** — wysokopoziomowy algorytm i pseudokod.
+3. **docs/Schemat_blokowy_SDN.png** — schemat do przedstawienia prowadzącemu.
+4. **docs/POMIARY.md** — plan eksperymentu, pomiar i interpretacja.
+5. **docs/README_ORIGINAL.md** — pierwotna dokumentacja z literaturą (archiwalna; w razie sprzeczności obowiązuje nowy README i START).
+
+## Topologia
+
+| Host | IP | MAC | Port s1 | Rola |
+|---|---|---|---|---|
+| h1 | 10.0.0.1 | 00:00:00:00:00:01 | 1 | kontrolowany ruch atakujący |
+| h2 | 10.0.0.2 | 00:00:00:00:00:02 | 2 | ofiara/usługi HTTP, iperf3, UDP |
+| h3 | 10.0.0.3 | 00:00:00:00:00:03 | 3 | klient legalny |
+| ids | 10.0.0.4 | 00:00:00:00:00:04 | 4 | Snort, wyłącznie port mirror |
+
+s1: DPID=1, OpenFlow 1.3, OVS failMode=secure; Ryu na 127.0.0.1:6653. Topologia ma stałe adresy i porty, aby jednoznacznie przypisywać ruch. Nie jest to uniwersalny kontroler dla dowolnej topologii. Port 4 jest zarezerwowany dla mirrora, a nie dla zwykłej komunikacji.
+
+## Implementacja
+
+- Table 0: reguły monitorujące 44 klasy strumieni do h2; normalny IP przypisany do portu ma wyższy priorytet niż fallback z dowolnym IP. Klasy per port, IP, protokół i znane porty usług. Priorytety monitorowania 50, 60, 100, 110; zwykły ruch z portów 1–3 przechodzi z priorytetem 1.
+- Table 1: przekazywanie L2 na podstawie stałych MAC hostów i portów; broadcast w obrębie portów 1–3. Domyślne nieznane unicast/multicast nie są przekazywane, co jest wystarczające dla IPv4/ARP w tej topologii.
+- Table 0: dynamiczne reguły DROP o priorytecie 300–311, wyższym dla bardziej szczegółowego match. Stan kontrolera synchronizowany przez FlowRemoved. Powtarzające się alerty nie resetują limitów aktywnej reguły.
+- Rate: odczyt FlowStats (tylko cookie monitorów), kompletne odpowiedzi multipart, PPS = delta licznika podzielona przez rzeczywisty czas. Brak podwójnego zliczania przez oddzielną tablicę MAC. Próbki po restarcie i po luce są odrzucane.
+- Snort: pasywna kopia ruchu, własne sygnatury ICMP echo, TCP SYN oraz UDP z detection_filter. EventAlert dostarcza pakiet Ethernet i IP. Dedykowane sygnatury są filtrowane po własnych identyfikujących nazwach.
+- Mitygacja: normalnie in_port + IPv4 src/dst + ip_proto, dodatkowo tcp_dst/udp_dst, jeśli ustalono port. Gdy IP jest niezgodny z portem/MAC hosta, fallback nie używa IP źródła, ale zawęża do portu wejściowego, IP ofiary i protokołu/usługi.
+- Baseline: identyczne forwarding i monitoring OVS, bez reakcji kontrolera.
+
+## Zmienne konfiguracyjne
+
+| Zmienna | Domyślnie | Znaczenie |
+|---|---:|---|
+| FW_INTERVAL | 1.0 | interwał odpytywania w sekundach |
+| FW_CONSECUTIVE | 2 | kolejne przekroczenia progu |
+| FW_ICMP_PPS | 100 | próg ICMP, pakiety/s |
+| FW_TCP_PPS | 4000 | próg TCP, pakiety/s |
+| FW_UDP_PPS | 3500 | próg UDP, pakiety/s |
+| FW_IDLE_TIMEOUT | 5 | czas bez dopasowania, sekundy |
+| FW_HARD_TIMEOUT | 15 | maksymalny czas życia wpisu, sekundy |
+| FW_LOG | results/tryb-data.jsonl | plik zdarzeń |
+| RYU_MANAGER | ~/ryu-venv/bin/ryu-manager | ścieżka do Ryu |
+
+Wartości są początkowymi parametrami eksperymentalnymi, nie zweryfikowanymi wynikami. Sygnatury i progi Snorta są w snort/local.rules (ICMP 100, SYN 200, UDP 3500 w 1 s, per IP źródłowy). Porównujemy konfiguracje o różnych cechach detekcji; TCP rate nie rozpoznaje flag SYN, a Snort analizuje sygnaturę. Dla uczciwego porównania parametry obydwu mechanizmów zapisujemy i nie zmieniamy podczas serii. Tryb 'portscan' oryginalnego generatora NIE jest objęty własnym algorytmem.
+
+## Ograniczenia
+
+- Całkowity spoofing IP nie musi zostać wykryty przez Snort z filtrem by_src; rate może wykryć klasę fallback wg portu. Zakładamy wiarygodne przypisanie MAC do hosta w tej emulacji, nie bronimy się przed dowolną zmianą MAC.
+- Rate mierzy PPS per klasa, nie liczbę nowych połączeń; ruch rozłożony na różne klasy może ominąć każdy indywidualny próg. Dla nieznanych portów usługi fallback może blokować szerszą klasę danego protokołu.
+- Standardowy OpenFlow 1.3 nie gwarantuje match po flagach TCP; po wykryciu SYN blokujemy TCP do portu/usługi.
+- Wygaszenie reguły nie oznacza gwarancji powrotu do łączności, jeśli atak nadal trwa.
+- failMode=secure nie przechodzi automatycznie w autonomous forwarding po awarii kontrolera; stałe istniejące przepływy mogą jednak nadal działać. Nie należy interpretować go jako pełnej blokady ruchu od chwili utraty kontrolera.
+- Snort 2.9 i Ryu 4.34 to zależności starszego laboratorium; używamy ich wyłącznie w izolowanym stanowisku.
+- Brak pełnego testu integracyjnego na maszynie przygotowującej pliki. Parametry i wyniki potwierdzamy na VM, nie wpisujemy wymyślonych danych.
+
+## Literatura
+
+- Manso, Moura, Serrão, 2019, _SDN-Based Intrusion Detection System for Early Detection and Mitigation of DDoS Attacks_, DOI 10.3390/info10030106.
+- Birkinshaw, Rouka, Vassilakis, 2019, _Implementing an intrusion detection and prevention system using software-defined networking_, DOI 10.1016/j.jnca.2019.03.005.
+- Ryu: [Snort Integration](https://ryu.readthedocs.io/en/latest/snort_integrate.html), [Traffic Monitor](https://book.ryu-sdn.org/en/html/traffic_monitor.html), [parametry](https://ryu.readthedocs.io/en/stable/parameters.html).
+- Snort 2: [README.UNSOCK](https://www.snort.org/document/readme-unsock), [podręcznik Snort 2](https://sources.debian.org/data/main/s/snort/2.9.2.2-3/doc/snort_manual.pdf).
+- [Specyfikacja OpenFlow 1.3.3](https://opennetworking.org/wp-content/uploads/2014/10/openflow-spec-v1.3.3.pdf).

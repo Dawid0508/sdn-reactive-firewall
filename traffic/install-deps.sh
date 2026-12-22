@@ -18,6 +18,9 @@ apt-get install -y \
     nmap \
     curl \
     iputils-ping \
+    iproute2 \
+    tcpdump \
+    xterm \
     python3
 
 echo

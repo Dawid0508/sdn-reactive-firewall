@@ -48,7 +48,7 @@ cleanup() {
     wait 2>/dev/null
     log "Zatrzymane."
 }
-trap cleanup INT TERM
+trap 'cleanup; exit 0' INT TERM
 
 log "Serwer HTTP na porcie $HTTP_PORT (katalog $WWW)"
 python3 -m http.server "$HTTP_PORT" --directory "$WWW" >/dev/null 2>&1 &
@@ -64,6 +64,14 @@ log "Odbiornik UDP na porcie $UDP_PORT"
 python3 "$HERE/udp_sink.py" "$UDP_PORT" &
 PIDS+=($!)
 
+sleep 1
+for pid in "${PIDS[@]}"; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+        log "BLAD: jedna z uslug nie wystartowala; sprawdz zajete porty."
+        cleanup
+        exit 1
+    fi
+done
 echo
 log "Usługi działają. Ctrl-C kończy."
 wait

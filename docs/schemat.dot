@@ -1,0 +1,32 @@
+digraph Firewall {
+  graph [rankdir=TB, bgcolor="white", pad=.25, nodesep=.38, ranksep=.38, label="Reaktywny firewall SDN — algorytm wysokopoziomowy", labelloc=t, fontname="DejaVu Sans", fontsize=22, fontcolor="#172b42"];
+  node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=11, color="#8196aa", fillcolor="#eef4fa", fontcolor="#172b42", margin=".19,.12"];
+  edge [fontname="DejaVu Sans", fontsize=10, color="#526779", fontcolor="#526779", arrowsize=.75];
+  start [shape=oval, fillcolor="#172b42", fontcolor=white, label="START"];
+  init [label="Inicjalizacja s1\nTable 0: klasy IPv4 i liczniki\nTable 1: przekazywanie MAC"];
+  ready [shape=diamond, label="BarrierReply\nbez błędów?", fillcolor="#fff3de", color="#d5aa5e"];
+  fail [label="Zgłoś błąd\nNie uruchamiaj detekcji", fillcolor="#fde9e8", color="#bd7772"];
+  mode [shape=diamond, label="Tryb detekcji", fillcolor="#fff3de", color="#d5aa5e"];
+  base [label="Baseline\nPrzekazywanie bez blokad"];
+  rate [label="Rate Limiting\nPobierz komplet statystyk\nPPS = Δ pakietów / Δ czasu", fillcolor="#e8f1fc", color="#7195bf"];
+  snort [label="Snort IDS\nAlertPkt przez Unix socket\nRozpoznaj MAC, IP i protokół", fillcolor="#f0eafa", color="#9d87c4"];
+  thresh [shape=diamond, label="Próg przekroczony\nK razy z rzędu?", fillcolor="#fff3de", color="#d5aa5e"];
+  valid [shape=diamond, label="Własna sygnatura\ni prawidłowy cel?", fillcolor="#fff3de", color="#d5aa5e"];
+  already [shape=diamond, label="Aktywna blokada\npokrywa klasę?", fillcolor="#fff3de", color="#d5aa5e"];
+  wait [label="Kontynuuj detekcję\nBez duplikowania blokady"];
+  match [label="Zbuduj match: port wejściowy + IP ofiary\n+ wiarygodny IP źródłowy + protokół\n+ port TCP/UDP (jeśli znany)", fillcolor="#e3f3ec", color="#6eac90"];
+  install [label="Wyślij FlowMod DROP\nPriorytet 300–311\nidle_timeout=5 s; hard_timeout=15 s", fillcolor="#e3f3ec", color="#6eac90"];
+  log [label="BarrierReply: potwierdź i zapisz czas\nBłąd FlowMod: zapisz nieudaną instalację"];
+  expire [label="FlowRemoved\nZapis powodu i liczników DROP\nUsuń z rejestru aktywnych blokad"];
+  restore [label="Normalne przekazywanie\nMożliwe ponowne wykrycie", fillcolor="#e3f3ec", color="#6eac90"];
+  start -> init -> ready; ready -> fail [label="nie"]; ready -> mode [label="tak"];
+  mode -> base [label="baseline"]; mode -> rate [label="rate"]; mode -> snort [label="snort"];
+  {rank=same; base; rate; snort;}
+  rate -> thresh; snort -> valid;
+  {rank=same; thresh; valid;}
+  thresh -> already [label="tak"]; valid -> already [label="tak"];
+  thresh -> rate [label="nie", constraint=false]; valid -> snort [label="nie", constraint=false];
+  already -> wait [label="tak"]; already -> match [label="nie"];
+  match -> install -> log -> expire -> restore;
+  wait -> mode [style=dashed, constraint=false]; restore -> mode [style=dashed, constraint=false, label="kolejne zdarzenia"];
+}
